@@ -469,4 +469,5 @@ export const en = {
   makersStoriesOne: "{n} story",
   makersTeamCount: "{n} people",
   makersTeamCountOne: "{n} person",
+  makersGroupsTitle: "Groups",
 } satisfies Dict;

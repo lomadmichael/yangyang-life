@@ -14,6 +14,7 @@ import {
   parseStoryInput,
   placeWriteRow,
 } from "@/lib/admin-input";
+import { bylineGroupAllowed, parseBylineGroupId } from "@/lib/byline";
 import { photoUrl } from "@/lib/format";
 import { canShowPlacePhotos, placePhone } from "@/lib/place-photos";
 import { isRole } from "@/lib/permissions";
@@ -465,11 +466,78 @@ function contributorFields(input: unknown) {
   };
 }
 
+const MAX_GROUP_MEMBERS = 30;
+
+/** 단체 구성원 id 목록 — uuid 만, 중복 없이, 고른 순서(= 표기 순서) 그대로. 형식이 틀리면 false */
+function memberIdsField(input: unknown): string[] | false {
+  const r = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const raw = r.member_ids ?? [];
+  if (!Array.isArray(raw) || raw.length > MAX_GROUP_MEMBERS) return false;
+  if (raw.some((x) => typeof x !== "string" || !isUuid(x))) return false;
+  return [...new Set(raw as string[])];
+}
+
+/** 구성원이 전부 실제 개인 기여자인지 (단체를 단체에 넣거나, 없는 id 를 넣지 못하게) */
+async function allPersons(ids: string[], groupId?: string): Promise<boolean> {
+  if (ids.length === 0) return true;
+  if (groupId && ids.includes(groupId)) return false;
+  const { data, error } = await serviceClient().from("contributors").select("id,kind").in("id", ids);
+  if (error) throw error;
+  return (data ?? []).length === ids.length && (data ?? []).every((c) => c.kind === "person");
+}
+
+/** 단체 구성원을 이 목록으로 맞춘다 — 남길 사람은 순서만 고치고(upsert), 빠진 사람만 지운다 */
+async function setGroupMembers(groupId: string, ids: string[]): Promise<void> {
+  const db = serviceClient();
+  if (ids.length) {
+    const { error } = await db
+      .from("contributor_members")
+      .upsert(ids.map((member_id, sort) => ({ group_id: groupId, member_id, sort })), { onConflict: "group_id,member_id" });
+    if (error) throw error;
+  }
+  let del = db.from("contributor_members").delete().eq("group_id", groupId);
+  if (ids.length) del = del.not("member_id", "in", `(${ids.join(",")})`);
+  const { error } = await del;
+  if (error) throw error;
+}
+
+async function contributorKind(id: string): Promise<"person" | "group" | null> {
+  const { data, error } = await serviceClient().from("contributors").select("kind").eq("id", id).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return data.kind === "group" ? "group" : "person";
+}
+
+/** 단체 행으로 쓸 칸 — 로그인 관련(권한·코드)·팀·역할·기수는 쓰지 않는다 */
+function groupFields(f: ReturnType<typeof contributorFields>) {
+  return { display_name: f.display_name, show: f.show, team: null, role_label: null, cohort: null, role: "member" as const };
+}
+
 export async function createContributor(input: unknown): Promise<ActionResult> {
   const { admin, denied } = await authorize("manage_contributors");
   if (!admin) return denied;
   const f = contributorFields(input);
   if (!f.display_name) return fail("이름을 적어 주세요.");
+  const kind = (input as { kind?: unknown } | null)?.kind === "group" ? "group" : "person";
+  if (kind === "group") {
+    const ids = memberIdsField(input);
+    if (ids === false) return fail(`구성원은 ${MAX_GROUP_MEMBERS}명까지, 기여자 목록에서 골라 주세요.`);
+    try {
+      if (!(await allPersons(ids))) return fail("구성원은 개인 기여자만 고를 수 있어요. 화면을 새로 고쳐 주세요.");
+      const { data, error } = await serviceClient()
+        .from("contributors")
+        .insert({ ...groupFields(f), kind: "group", is_sample: false })
+        .select("id")
+        .single();
+      if (error) throw error;
+      await setGroupMembers(data.id as string, ids);
+    } catch (e) {
+      logErr("createGroup", e);
+      return fail(SERVER_ERR);
+    }
+    refreshAll();
+    return { ok: true, message: `「${f.display_name}」 단체를 만들었어요. 이야기 편집에서 글쓴이 표기로 고를 수 있어요.` };
+  }
   try {
     const { error } = await serviceClient()
       .from("contributors")
@@ -489,9 +557,39 @@ export async function updateContributor(id: string, input: unknown): Promise<Act
   if (!isUuid(id)) return fail("잘못된 기여자입니다.");
   const f = contributorFields(input);
   if (!f.display_name) return fail("이름을 적어 주세요.");
+  // 개인/단체는 만들 때 정하고 바꾸지 않는다 — DB 의 kind 로 어느 쪽 칸을 쓸지 정한다(브라우저 값은 안 믿음)
+  let kind: "person" | "group" | null;
+  try {
+    kind = await contributorKind(id);
+  } catch (e) {
+    logErr("updateContributor", e);
+    return fail(SERVER_ERR);
+  }
+  if (!kind) return fail("기여자를 찾을 수 없어요.");
+  if (kind === "group") {
+    const ids = memberIdsField(input);
+    if (ids === false) return fail(`구성원은 ${MAX_GROUP_MEMBERS}명까지, 기여자 목록에서 골라 주세요.`);
+    try {
+      if (!(await allPersons(ids, id))) return fail("구성원은 개인 기여자만 고를 수 있어요. 화면을 새로 고쳐 주세요.");
+      const { data, error } = await serviceClient()
+        .from("contributors")
+        .update(groupFields(f))
+        .eq("id", id)
+        .eq("kind", "group")
+        .select("id");
+      if (error) throw error;
+      if (!data?.length) return fail("단체를 찾을 수 없어요.");
+      await setGroupMembers(id, ids);
+    } catch (e) {
+      logErr("updateGroup", e);
+      return fail(SERVER_ERR);
+    }
+    refreshAll();
+    return { ok: true, message: "저장했어요." };
+  }
   if (id === admin.id && f.role !== "owner") return fail("자기 자신의 owner 권한은 뺄 수 없어요.");
   try {
-    const { data, error } = await serviceClient().from("contributors").update(f).eq("id", id).select("id");
+    const { data, error } = await serviceClient().from("contributors").update(f).eq("id", id).eq("kind", "person").select("id");
     if (error) throw error;
     if (!data?.length) return fail("기여자를 찾을 수 없어요.");
   } catch (e) {
@@ -509,6 +607,10 @@ export async function issueContributorCode(id: string): Promise<ActionResult<{ c
   if (!isUuid(id)) return fail("잘못된 기여자입니다.");
   const db = serviceClient();
   try {
+    // 단체는 로그인하지 않는다 — 코드를 만들지 않는다
+    const kind = await contributorKind(id);
+    if (!kind) return fail("기여자를 찾을 수 없어요.");
+    if (kind === "group") return fail("단체에는 개인 코드를 발급하지 않아요.");
     let code: string | null = null;
     for (let i = 0; i < 5 && !code; i++) {
       const c = generateAccessCode();
@@ -524,6 +626,7 @@ export async function issueContributorCode(id: string): Promise<ActionResult<{ c
       .from("contributors")
       .update({ access_code_hash: hashAccessCode(code) })
       .eq("id", id)
+      .eq("kind", "person")
       .select("id");
     if (error) throw error;
     if (!data?.length) return fail("기여자를 찾을 수 없어요.");
@@ -550,6 +653,23 @@ export async function revokeContributorCode(id: string): Promise<ActionResult> {
   }
   refreshAll();
   return { ok: true, message: "코드를 회수했어요." };
+}
+
+/** 단체 지우기 (owner) — 구성원 연결은 함께 지워지고, 이 단체로 표기하던 이야기는 개인 표기로 돌아간다(DB set null) */
+export async function deleteGroup(id: string): Promise<ActionResult> {
+  const { admin, denied } = await authorize("manage_contributors");
+  if (!admin) return denied;
+  if (!isUuid(id)) return fail("잘못된 단체입니다.");
+  try {
+    const { data, error } = await serviceClient().from("contributors").delete().eq("id", id).eq("kind", "group").select("id");
+    if (error) throw error;
+    if (!data?.length) return fail("단체를 찾을 수 없어요.");
+  } catch (e) {
+    logErr("deleteGroup", e);
+    return fail(SERVER_ERR);
+  }
+  refreshAll();
+  return { ok: true, message: "단체를 지웠어요. 이 단체로 표기하던 이야기는 글쓴이 이름으로 보여요." };
 }
 
 // ───────────────────────── 이야기 ─────────────────────────
@@ -580,6 +700,42 @@ async function loadStoryMeta(id: string): Promise<StoryMeta | null> {
   return (data as StoryMeta | null) ?? null;
 }
 
+const BYLINE_DENIED = "이 단체로는 글쓴이를 표기할 수 없어요 — 참여자는 자기가 구성원인 단체만 고를 수 있어요.";
+
+/** 이 이야기에 지금 걸린 단체 표기 (새 글이면 null) */
+async function loadStoryBylineGroup(id: string): Promise<string | null> {
+  const { data, error } = await serviceClient().from("stories").select("byline_group_id").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return (data?.byline_group_id as string | null | undefined) ?? null;
+}
+
+/**
+ * 글쓴이 표기 단체 검사 — DB 에서 그 행이 단체인지, 로그인한 사람이 구성원인지 다시 읽어 판정한다.
+ * 판정 규칙은 lib/byline.ts(bylineGroupAllowed): 개인 표기·지금 값 유지는 늘 되고, 새 단체는 owner·editor 는 아무 단체,
+ * member 는 자기가 구성원인 단체만.
+ */
+async function checkBylineGroup(
+  admin: { id: string; role: Parameters<typeof bylineGroupAllowed>[0]["role"] },
+  requested: string | null,
+  current: string | null,
+): Promise<boolean> {
+  if (requested === null || requested === current) return true;
+  const db = serviceClient();
+  const [g, m] = await Promise.all([
+    db.from("contributors").select("kind").eq("id", requested).maybeSingle(),
+    db.from("contributor_members").select("group_id").eq("group_id", requested).eq("member_id", admin.id).maybeSingle(),
+  ]);
+  if (g.error) throw g.error;
+  if (m.error) throw m.error;
+  return bylineGroupAllowed({
+    role: admin.role,
+    requested,
+    current,
+    isGroup: g.data?.kind === "group",
+    isMember: m.data !== null,
+  });
+}
+
 const SAVED_MSG: Record<StoryStatus, string> = {
   draft: "초안을 저장했어요. 방문객에게는 아직 안 보여요.",
   returned: "저장했어요. 다 고쳤으면 「다시 검토 요청」을 눌러 주세요.",
@@ -603,6 +759,9 @@ export async function saveStory(
   const parsed = parseStoryInput(input, supabaseUrl());
   if (!parsed.ok) return fail(parsed.error);
   const row = parsed.value;
+  // 글쓴이 표기(단체)는 parseStoryInput 밖에서 따로 — 권한 검사가 DB 를 봐야 한다. author_id 는 여기서 정하지 않는다
+  const bylineGroupId = parseBylineGroupId((input as { byline_group_id?: unknown } | null)?.byline_group_id);
+  if (bylineGroupId === false) return fail("글쓴이 표기 단체가 잘못됐어요. 화면을 새로 고쳐 주세요.");
   if (usesOtherStoryPhoto(storyPhotoUrls(row), id, supabaseUrl())) {
     return fail("다른 이야기에 올린 사진은 쓸 수 없어요 — 이 이야기에서 사진을 다시 올려 주세요.");
   }
@@ -615,10 +774,11 @@ export async function saveStory(
     if (id === null) {
       const status = nextStatusOnSave("draft", admin.role, true, intent);
       if (status === "forbidden") return fail(NOT_YOURS);
+      if (!(await checkBylineGroup(admin, bylineGroupId, null))) return fail(BYLINE_DENIED);
       const slug = row.slug ?? `story-${randomBytes(4).toString("hex")}`;
       const { data, error } = await db
         .from("stories")
-        .insert({ ...row, slug, status, author_id: admin.id, is_sample: false })
+        .insert({ ...row, byline_group_id: bylineGroupId, slug, status, author_id: admin.id, is_sample: false })
         .select("id")
         .single();
       if (error) {
@@ -634,9 +794,10 @@ export async function saveStory(
     const isAuthor = meta.author_id !== null && meta.author_id === admin.id;
     const status = nextStatusOnSave(meta.status, admin.role, isAuthor, intent);
     if (status === "forbidden") return fail(NOT_YOURS);
+    if (!(await checkBylineGroup(admin, bylineGroupId, await loadStoryBylineGroup(id)))) return fail(BYLINE_DENIED);
 
     const { slug, ...rest } = row;
-    const update: Record<string, unknown> = { ...rest, status };
+    const update: Record<string, unknown> = { ...rest, byline_group_id: bylineGroupId, status };
     if (slug) update.slug = slug; // 비우면 지금 주소 이름을 그대로 둔다
     const { data, error } = await db.from("stories").update(update).eq("id", id).eq("status", meta.status).select("id");
     if (error) {

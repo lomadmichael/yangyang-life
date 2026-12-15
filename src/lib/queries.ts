@@ -73,11 +73,23 @@ export async function listActivities(): Promise<Activity[]> {
 export async function listContributors(): Promise<Contributor[]> {
   const { data, error } = await anonClient()
     .from("contributors_public")
-    .select("id,display_name,team,role_label,cohort,show")
+    .select("*")
     .in("is_sample", sampleValues())
     .order("display_name");
   if (error) fail("기여자", error);
-  return (data ?? []) as Contributor[];
+  // 뷰에 공개 칸만 있다(코드 해시·역할 없음). kind·members 는 0005 칸 — 적용 전 DB 에서는 개인·빈 구성원으로 본다
+  return ((data ?? []) as (Omit<Contributor, "kind" | "members"> & Partial<Pick<Contributor, "kind" | "members">>)[]).map(
+    ({ id, display_name, team, role_label, cohort, show, kind, members }) => ({
+      id,
+      display_name,
+      team,
+      role_label,
+      cohort,
+      show,
+      kind: kind === "group" ? "group" : "person",
+      members: Array.isArray(members) ? members : [],
+    }),
+  );
 }
 
 export async function listTips(targetType: PublicTip["target_type"], targetId: string): Promise<PublicTip[]> {

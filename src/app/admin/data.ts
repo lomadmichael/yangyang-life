@@ -89,6 +89,10 @@ export interface AdminContributor {
   has_code: boolean;
   is_sample: boolean;
   created_at: string;
+  /** 0005: 개인(person) / 단체(group) */
+  kind: "person" | "group";
+  /** 단체의 구성원 id (표기 순). 개인은 빈 배열 */
+  member_ids: string[];
 }
 
 function must<T>(what: string, r: { data: T | null; error: { message: string } | null }): T {
@@ -140,14 +144,71 @@ export async function listContributorsAdmin(): Promise<AdminContributor[]> {
       "기여자",
       await serviceClient()
         .from("contributors")
-        .select("id,display_name,team,role_label,cohort,show,role,access_code_hash,is_sample,created_at")
+        .select("id,display_name,team,role_label,cohort,show,role,access_code_hash,is_sample,created_at,kind")
         .order("is_sample")
         .order("created_at"),
     ) ?? [];
+  const members = await groupMemberRows();
   // 해시 값 자체는 화면으로 보내지 않는다
-  return (rows as (AdminContributor & { access_code_hash: string | null })[]).map(
-    ({ access_code_hash, ...c }) => ({ ...c, has_code: Boolean(access_code_hash) }),
+  return (rows as (Omit<AdminContributor, "has_code" | "member_ids"> & { access_code_hash: string | null })[]).map(
+    ({ access_code_hash, ...c }) => ({
+      ...c,
+      kind: c.kind === "group" ? "group" : "person",
+      has_code: Boolean(access_code_hash),
+      member_ids: members.filter((m) => m.group_id === c.id).map((m) => m.member_id),
+    }),
   );
+}
+
+/** 단체 ↔ 구성원 전부 (표기 순). 표가 작다(조 몇 개 × 몇 명) */
+async function groupMemberRows(): Promise<{ group_id: string; member_id: string; sort: number }[]> {
+  return (
+    must(
+      "단체 구성원",
+      await serviceClient().from("contributor_members").select("group_id,member_id,sort").order("sort").order("member_id"),
+    ) ?? []
+  );
+}
+
+/** 이야기 「글쓴이 표기」 고르기용 단체 하나 — members 는 공개 화면과 같은 규칙(show=true 인 개인 이름, 표기 순) */
+export interface GroupOption {
+  id: string;
+  name: string;
+  members: string[];
+}
+
+/**
+ * 글쓴이 표기로 고를 수 있는 단체. all=true(owner·editor)면 모든 단체, 아니면 memberId 가 구성원인 단체만.
+ * keepId(이 이야기에 지금 걸린 단체)는 범위 밖·샘플이어도 남긴다 — 다른 칸만 고쳐 저장할 때 표기가 풀리지 않게.
+ * 진짜 허용 판정은 서버 액션(saveStory)이 다시 한다.
+ */
+export async function groupOptions(f: { all: boolean; memberId: string; keepId?: string | null }): Promise<GroupOption[]> {
+  const [rows, links] = await Promise.all([
+    serviceClient().from("contributors").select("id,display_name,show,kind,is_sample").order("display_name"),
+    groupMemberRows(),
+  ]);
+  const people = (must("기여자", rows) ?? []) as { id: string; display_name: string; show: boolean; kind: string; is_sample: boolean }[];
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const mine = new Set(links.filter((l) => l.member_id === f.memberId).map((l) => l.group_id));
+  const groups = people.filter((p) => p.kind === "group" && (f.all || mine.has(p.id) || p.id === f.keepId));
+  const named = new Map(
+    sampleOptions(
+      groups.map((g) => ({ id: g.id, name_ko: g.display_name, is_sample: g.is_sample })),
+      showSamples(),
+      f.keepId,
+    ).map((o) => [o.id, o.name_ko]),
+  );
+  return groups
+    .filter((g) => named.has(g.id))
+    .map((g) => ({
+      id: g.id,
+      name: named.get(g.id) as string,
+      members: links
+        .filter((l) => l.group_id === g.id)
+        .map((l) => byId.get(l.member_id))
+        .filter((p): p is NonNullable<typeof p> => !!p && p.show && p.kind === "person")
+        .map((p) => p.display_name),
+    }));
 }
 
 /** id → 표시 이름 (확인자·등록자 표기용) */
@@ -215,6 +276,8 @@ export interface AdminStory {
   status: StoryStatus;
   review_note: string | null;
   author_id: string | null;
+  /** 0005: 글쓴이를 단체로 표기할 때 그 단체 id. null 이면 개인 표기 */
+  byline_group_id?: string | null;
   published_at: string | null;
   verified_at: string | null;
   is_sample: boolean;

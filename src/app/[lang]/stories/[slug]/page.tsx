@@ -9,7 +9,7 @@ import { SafeImage } from "@/components/SafeImage";
 import { SaveAllButton, SaveButton } from "@/components/SaveButton";
 import { StoryBody } from "@/components/StoryBody";
 import { STORY_VISUAL } from "@/components/category-visual";
-import { storyAuthor, storyDateLine } from "@/components/StoryCard";
+import { storyAuthor, storyByline, storyDateLine } from "@/components/StoryCard";
 import { TipList } from "@/components/TipList";
 import { isLang, pickText, t, tf, type Lang } from "@/i18n";
 import { photoUrl } from "@/lib/format";
@@ -87,7 +87,8 @@ export default async function StoryPage({ params }: PageProps<"/[lang]/stories/[
   const typePhoto = STORY_VISUAL[story.type]?.photo ?? null;
   const usesTypePhoto = !story.cover_photo && !!typePhoto;
   const pins = stopPins(resolved, lang);
-  const initial = story.author_name?.trim().charAt(0) ?? "";
+  const byline = storyByline(story);
+  const initial = byline?.name.charAt(0) ?? "";
 
   const saveAll =
     saveIds.length > 0 ? (
@@ -194,9 +195,10 @@ export default async function StoryPage({ params }: PageProps<"/[lang]/stories/[
                 </span>
                 <div>
                   <span className="label">{t(lang, "storyWriter")}</span>
-                  <b>{story.author_name}</b>
-                  {story.author_team ? <small>{story.author_team}</small> : null}
-                  {story.author_id ? (
+                  <b>{byline?.name}</b>
+                  {byline?.detail ? <small>{byline.detail}</small> : null}
+                  {/* 단체 표기 글은 「이 사람 글 더 보기」를 걸지 않는다(author_id 는 로그인한 작성자 한 명이라 단체 글 목록이 아니다) */}
+                  {story.author_id && byline?.kind !== "group" ? (
                     <Link className="more" href={`/${lang}/stories${storiesQueryString({ author: story.author_id })}`}>
                       {t(lang, "storyMoreByAuthor")}
                     </Link>

@@ -468,6 +468,7 @@ export const ko = {
   makersStoriesOne: "이야기 {n}편",
   makersTeamCount: "{n}명",
   makersTeamCountOne: "{n}명",
+  makersGroupsTitle: "함께 만든 단체",
 } as const;
 
 export type DictKey = keyof typeof ko;

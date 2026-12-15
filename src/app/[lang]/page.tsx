@@ -8,6 +8,7 @@ import { CoverShell } from "@/components/home/CoverShell";
 import { PlaceIndex, type IndexRow, type IndexTab } from "@/components/home/PlaceIndex";
 import { MapCard } from "@/components/map/MapCard";
 import { toMapPlaces } from "@/components/map/map-places";
+import { storyAuthor } from "@/components/StoryCard";
 import { StoryPhoto } from "@/components/StoryPhoto";
 import { isLang, pickText, t, tf, type DictKey, type Lang } from "@/i18n";
 import { activityWhen, formatToday } from "@/lib/format";
@@ -64,7 +65,8 @@ export default async function HomePage({ params }: PageProps<"/[lang]">) {
   const openCount = placeList.filter((p) => isOpenNow(p.hours, p.status, now)).length;
   const play = orderActivities(activities ?? [], now);
   const storyList = stories ?? [];
-  const makers = contributors ? contributors.filter((c) => c.show).length : 0;
+  // 만든 사람 수는 개인만 센다(단체는 사람 수가 아니다)
+  const makers = contributors ? contributors.filter((c) => c.show && c.kind !== "group").length : 0;
 
   const { minutes } = seoulParts(now);
   const clock = `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
@@ -572,7 +574,7 @@ function StoriesSection({ lang, stories }: { lang: Lang; stories: Story[] }) {
             const row = lead as unknown as Record<string, unknown>;
             const title = pickText(row, "title", lang);
             const summary = pickText(row, "summary", lang);
-            const author = [lead.author_name, lead.author_team].filter(Boolean).join(" · ");
+            const author = storyAuthor(lead);
             const href = `/${lang}/stories/${lead.slug}`;
             return (
               <article className="feature rv">

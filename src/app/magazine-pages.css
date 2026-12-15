@@ -825,7 +825,8 @@
     padding-bottom: 12px;
     border-bottom: 2px solid var(--ink);
   }
-  .mk-team h2 {
+  .mk-team h2,
+  .mk-team h3 {
     margin: 0;
     font-family: var(--serif);
     font-weight: 500;
@@ -862,6 +863,14 @@
     min-height: 36px;
     font-size: 15px;
     color: var(--deep);
+  }
+  /* 함께 만든 단체 — 개인 명단 아래, 같은 팀 부품(.mk-team)으로 */
+  .mz-makers .mk-groups {
+    margin-top: 96px;
+  }
+  .mz-makers .mk-groups > .label {
+    display: block;
+    margin: 0 0 24px;
   }
   .mk-join {
     margin-top: 96px;
@@ -975,8 +984,12 @@
     .mk-team header {
       grid-template-columns: 44px minmax(0, 1fr) auto;
     }
-    .mk-team h2 {
+    .mk-team h2,
+    .mk-team h3 {
       font-size: 24px;
+    }
+    .mz-makers .mk-groups {
+      margin-top: 64px;
     }
     .mk-team li {
       grid-template-columns: minmax(0, 1fr);

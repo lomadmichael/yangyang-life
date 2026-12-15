@@ -9,14 +9,17 @@ import type { Contributor } from "@/lib/types";
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // 만든 사람들 (v4 「바다 잡지」 05 꼭지 — 잡지의 판권·기여자 지면) —
-// 꼭지 머리 · 팀별 기여자 명단(이름 · 맡은 일 · 기수 · 쓴 이야기 수 — 모두 DB 값) · 참여 안내(남색 단).
+// 꼭지 머리 · 팀별 기여자 명단(이름 · 맡은 일 · 기수 · 쓴 이야기 수 — 모두 DB 값) · 함께 만든 단체(단체 이름 · 구성원) · 참여 안내(남색 단).
+// 단체(kind='group')는 사람 수·팀 명단에 섞지 않고 따로 묶는다.
 export default async function MakersPage({ params }: PageProps<"/[lang]/makers">) {
   const { lang } = await params;
   if (!isLang(lang)) notFound();
   await connection();
 
   // 공개 뷰가 show=false 를 이미 빼지만, 화면에서도 한 번 더 거른다
-  const people = (await listContributors()).filter((c) => c.show);
+  const all = (await listContributors()).filter((c) => c.show);
+  const people = all.filter((c) => c.kind !== "group");
+  const groups = all.filter((c) => c.kind === "group");
   // 이야기 수: 한 번 읽어 author_id 로 센다 (실패하면 숫자만 생략)
   const counts = new Map<string, number>();
   try {
@@ -89,6 +92,38 @@ export default async function MakersPage({ params }: PageProps<"/[lang]/makers">
               </div>
             </>
           )}
+
+          {groups.length > 0 ? (
+            <section className="mk-groups" aria-labelledby="mk-groups-h">
+              <h2 id="mk-groups-h" className="label">
+                {t(lang, "makersGroupsTitle")}
+              </h2>
+              <div className="mk-teams">
+                {groups.map((g, gi) => (
+                  <section key={g.id} className="mk-team" aria-labelledby={`group-${gi}`}>
+                    <header>
+                      <span className="gno">{pad(gi + 1)}</span>
+                      <h3 id={`group-${gi}`}>{g.display_name}</h3>
+                      {g.members.length > 0 ? (
+                        <span className="gcount">
+                          {tf(lang, g.members.length === 1 ? "makersTeamCountOne" : "makersTeamCount", { n: String(g.members.length) })}
+                        </span>
+                      ) : null}
+                    </header>
+                    {g.members.length > 0 ? (
+                      <ul>
+                        {g.members.map((name, mi) => (
+                          <li key={`${mi}-${name}`}>
+                            <b>{name}</b>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </section>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <section className="my-join mk-join">
             <span className="label">{t(lang, "myJoinKicker")}</span>

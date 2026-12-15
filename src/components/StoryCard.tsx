@@ -1,4 +1,5 @@
 import { t, tf, type Lang } from "@/i18n";
+import { storyByline, type BylineSource } from "@/lib/byline";
 import { formatVerifiedDate } from "@/lib/format";
 import { STORY_TYPE_KEY } from "@/lib/labels";
 import type { Story, StoryType } from "@/lib/types";
@@ -14,10 +15,12 @@ export function StoryTypeBadge({ type, lang }: { type: StoryType; lang: Lang }) 
   return <Badge tone={STORY_TONE[type] ?? "muted"}>{STORY_TYPE_KEY[type] ? t(lang, STORY_TYPE_KEY[type]) : type}</Badge>;
 }
 
-/** 「글: 이름 · 팀」 — 글쓴이가 없으면 "" */
-export function storyAuthor(story: Pick<Story, "author_name" | "author_team">): string {
-  return [story.author_name, story.author_team].filter(Boolean).join(" · ");
+/** 「글: 이름 · 팀」 또는 단체 표기 「단체 이름 · 구성원·구성원」 — 글쓴이가 없으면 "". 판정은 lib/byline.ts */
+export function storyAuthor(story: BylineSource): string {
+  return storyByline(story)?.full ?? "";
 }
+
+export { storyByline };
 
 /** 가이드는 「마지막 확인」 날짜(verified_at, 없으면 공개일), 코스·사람은 「다녀온 날」 */
 export function storyDateLine(story: Story, lang: Lang, short = false): string {
