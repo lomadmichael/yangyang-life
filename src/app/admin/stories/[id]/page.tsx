@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { StoryBody } from "@/components/StoryBody";
 import { STORY_TYPE_KO, guideTopicKo, isUuid } from "@/lib/admin-input";
+import { seesAllGroups } from "@/lib/byline";
 import { formatVerifiedDate } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import { listActivities, listPlaces } from "@/lib/queries";
@@ -9,7 +10,7 @@ import { resolveStops, stopTargets } from "@/lib/story-blocks";
 import { canEditStory, canSeeReviewNote, canViewStory } from "@/lib/story-status";
 import { translationAvailable } from "@/lib/translate";
 import { requireAdmin } from "../../auth";
-import { contributorNames, getStoryAdmin, stopOptions } from "../../data";
+import { contributorNames, getStoryAdmin, groupOptions, stopOptions } from "../../data";
 import { StoryEditor } from "../../_components/StoryEditor";
 import { StoryReviewPanel } from "../../_components/StoryReviewPanel";
 import { STORY_STATUS_KO, STORY_STATUS_TONE, storyToValues } from "../../_components/story-values";
@@ -32,11 +33,14 @@ export default async function StoryAdminPage({ params }: PageProps<"/admin/stori
   const reviewNote = canSeeReviewNote(admin.role, isAuthor) ? story.review_note : null;
   const editable = canEditStory(admin.role, isAuthor);
   const reviewer = can(admin.role, "publish_story");
-  const [names, opts, previewPlaces, previewActivities] = await Promise.all([
+  const [names, opts, previewPlaces, previewActivities, groups] = await Promise.all([
     contributorNames(),
     editable ? stopOptions(stopTargets(story.blocks)) : Promise.resolve(null),
     listPlaces(),
     listActivities(),
+    editable
+      ? groupOptions({ all: seesAllGroups(admin.role), memberId: admin.id, keepId: story.byline_group_id })
+      : Promise.resolve([]),
   ]);
 
   // 방문객 기준으로 들른 곳을 풀어 「확인 필요」를 판정한다(공개 뷰에 없으면 사라짐)
@@ -50,6 +54,8 @@ export default async function StoryAdminPage({ params }: PageProps<"/admin/stori
     .map((r) => `${r.n}번 ${r.place?.name_ko ?? r.activity?.title_ko ?? "지워졌거나 숨겨진 곳"} · ${STOP_STATE_KO[r.state as "closed" | "missing"]}`);
 
   const author = story.author_id ? (names.get(story.author_id) ?? "글쓴이 없음") : "글쓴이 없음";
+  // 단체 표기 글은 머리 줄에 「글쓴이 (표기: 단체)」 — 고칠 권한은 author_id 그대로
+  const bylineGroup = story.byline_group_id ? (names.get(story.byline_group_id) ?? null) : null;
   const edited = formatVerifiedDate(story.updated_at, "ko");
   const published = formatVerifiedDate(story.published_at, "ko");
 
@@ -65,6 +71,7 @@ export default async function StoryAdminPage({ params }: PageProps<"/admin/stori
         <span>
           {STORY_TYPE_KO[story.type]}
           {story.guide_topic ? ` · ${guideTopicKo(story.guide_topic)}` : ""} · {author}
+          {bylineGroup ? ` (표기: ${bylineGroup})` : ""}
           {edited ? ` · ${edited} 고침` : ""}
           {story.status === "published" && published ? ` · 공개 ${published}` : ""}
         </span>
@@ -127,6 +134,8 @@ export default async function StoryAdminPage({ params }: PageProps<"/admin/stori
           previewActivities={previewActivities}
           aiEnabled={translationAvailable()}
           authorLine={`글: ${author}`}
+          authorName={author}
+          groups={groups}
           nowIso={new Date().toISOString()}
           startInPreview={reviewer && story.status === "review"}
         />

@@ -30,6 +30,8 @@ export interface StoryFormValues {
   visited_on: string;
   tags: StoryTag[];
   blocks: BlockValue[];
+  /** 글쓴이 표기 단체 id. "" = 개인 표기(글쓴이 이름). 허용 여부는 서버(saveStory)가 다시 판정 */
+  byline_group_id: string;
 }
 
 let seq = 0;
@@ -58,6 +60,7 @@ export const EMPTY_STORY: StoryFormValues = {
   visited_on: "",
   tags: [],
   blocks: [],
+  byline_group_id: "",
 };
 
 function blockToValue(b: StoryBlock, i: number): BlockValue {
@@ -91,6 +94,7 @@ export function storyToValues(s: AdminStory): StoryFormValues {
     visited_on: s.visited_on ?? "",
     tags: s.tags ?? [],
     blocks: (s.blocks ?? []).map(blockToValue),
+    byline_group_id: s.byline_group_id ?? "",
   };
 }
 

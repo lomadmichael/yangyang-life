@@ -14,7 +14,9 @@ export default async function ContributorsPage() {
       </>
     );
   }
-  const people = await listContributorsAdmin();
+  const all = await listContributorsAdmin();
+  // 단체 구성원으로 고를 수 있는 사람 = 개인 기여자 (단체는 단체에 넣지 않는다)
+  const persons = all.filter((c) => c.kind === "person").map((c) => ({ id: c.id, display_name: c.display_name }));
 
   return (
     <>
@@ -22,14 +24,15 @@ export default async function ContributorsPage() {
       <p className="-mt-2 text-sm text-muted">
         사람마다 개인 코드를 따로 발급해요(나눠 쓰기 금지). 코드는 발급할 때 한 번만 보이고, DB 에는 알아볼 수 없는 값만 남아요.
       </p>
-      <Card title="새 기여자">
-        <ContributorAdd />
+      <Card title="새 기여자 · 단체">
+        <ContributorAdd people={persons} />
       </Card>
       <ul className="flex flex-col gap-2">
-        {people.map((c) => (
+        {all.map((c) => (
           <ContributorRow
             key={c.id}
             isMe={c.id === admin.id}
+            people={persons}
             initial={{
               id: c.id,
               display_name: c.display_name,
@@ -40,6 +43,8 @@ export default async function ContributorsPage() {
               role: c.role,
               has_code: c.has_code,
               is_sample: c.is_sample,
+              kind: c.kind,
+              member_ids: c.member_ids,
             }}
           />
         ))}

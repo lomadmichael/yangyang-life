@@ -127,6 +127,11 @@ export interface Story {
   published_at: string;
   verified_at: string | null;
   is_sample: boolean;
+  /** 0005: 글쓴이 표기. 'group' 이면 byline_name(단체 이름)·byline_members(구성원 이름)로 표기. 판정은 lib/byline.ts.
+   *  0005 적용 전 DB 에서는 없을 수 있다(없으면 개인 표기) */
+  byline_kind?: "person" | "group";
+  byline_name?: string | null;
+  byline_members?: string[];
 }
 
 export interface Contributor {
@@ -136,6 +141,10 @@ export interface Contributor {
   role_label: string | null;
   cohort: string | null;
   show: boolean;
+  /** 0005: 개인(person) / 단체(group) */
+  kind: "person" | "group";
+  /** 0005: 단체의 구성원 이름(show=true 인 개인만, 표기 순). 개인은 빈 배열 */
+  members: string[];
 }
 
 export interface PublicTip {

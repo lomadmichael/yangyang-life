@@ -7,6 +7,7 @@ import { FallbackNote } from "@/components/FallbackNote";
 import { FilterChips } from "@/components/FilterChips";
 import { PLAY_VISUAL } from "@/components/category-visual";
 import { SaveButton } from "@/components/SaveButton";
+import { storyAuthor } from "@/components/StoryCard";
 import { isLang, pickText, t, tf, type Lang } from "@/i18n";
 import { activityWhen, bigDateRange, formatToday } from "@/lib/format";
 import { PLAY_CATEGORIES, PLAY_CATEGORY_KEY } from "@/lib/labels";
@@ -323,7 +324,7 @@ function GuideStrip({ story, lang }: { story: Story; lang: Lang }) {
           {summary.text ? <span className="gs-s">{summary.text}</span> : null}
         </span>
         <span className="gs-by">
-          {story.author_name ? tf(lang, "guideBy", { name: story.author_name }) : null}
+          {storyAuthor(story) ? tf(lang, "guideBy", { name: storyAuthor(story) }) : null}
           <Arrow />
         </span>
       </Link>

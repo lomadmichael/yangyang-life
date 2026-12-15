@@ -16,12 +16,13 @@ import {
   guideTopicKo,
   suggestSlug,
 } from "@/lib/admin-input";
+import { storyByline } from "@/lib/byline";
 import { STORY_TAG_KEY, STORY_TAGS, STORY_TYPES } from "@/lib/labels";
 import type { Role } from "@/lib/permissions";
 import { resolveStops } from "@/lib/story-blocks";
 import type { Activity, Place, StoryStatus } from "@/lib/types";
 import { saveStory, uploadStoryPhoto } from "../actions";
-import type { StopOption } from "../data";
+import type { GroupOption, StopOption } from "../data";
 import { BilingualField } from "./BilingualField";
 import { MAX_BYTES, TOO_BIG, shrink } from "./PhotoManager";
 import { emptyBlock, valuesToPreviewBlocks, type BlockValue, type StoryFormValues } from "./story-values";
@@ -54,6 +55,8 @@ export function StoryEditor({
   previewActivities,
   aiEnabled,
   authorLine,
+  authorName,
+  groups = [],
   startInPreview = false,
   nowIso,
 }: {
@@ -66,7 +69,12 @@ export function StoryEditor({
   previewPlaces: Place[];
   previewActivities: Activity[];
   aiEnabled: boolean;
+  /** 개인 표기일 때 미리보기 글쓴이 줄 (「글: 이름」) */
   authorLine?: string;
+  /** 글쓴이(로그인한 작성자) 이름 — 「개인」 선택지에 보인다 */
+  authorName?: string;
+  /** 글쓴이 표기로 고를 수 있는 단체 (owner·editor 는 전체, member 는 자기가 구성원인 단체 + 지금 걸린 단체) */
+  groups?: GroupOption[];
   startInPreview?: boolean;
   nowIso: string;
 }) {
@@ -169,7 +177,7 @@ export function StoryEditor({
           onLang={setPreviewLang}
           places={previewPlaces}
           activities={previewActivities}
-          authorLine={authorLine}
+          authorLine={previewAuthorLine(v.byline_group_id, groups, authorLine)}
           nowIso={nowIso}
         />
       ) : (
@@ -249,6 +257,7 @@ export function StoryEditor({
               )}
               <PhotoUpload storyId={storyId} label={v.cover_photo ? "대표 사진 바꾸기" : "+ 대표 사진"} onUrl={(url) => set("cover_photo", url)} />
             </fieldset>
+            <BylinePicker value={v.byline_group_id} onChange={(x) => set("byline_group_id", x)} groups={groups} authorName={authorName} />
             <Field label={v.type === "guide" ? "다녀온 날 (선택)" : "다녀온 날"}>
               <input type="date" value={v.visited_on} onChange={(e) => set("visited_on", e.target.value)} className={inputCls} />
             </Field>
@@ -601,6 +610,73 @@ function StopPicker({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** 미리보기 글쓴이 줄 — 단체를 골랐으면 공개 화면과 같은 단체 표기(lib/byline.ts), 아니면 개인 줄 */
+function groupBylineText(g: GroupOption): string {
+  return storyByline({ author_name: null, author_team: null, byline_kind: "group", byline_name: g.name, byline_members: g.members })?.full ?? g.name;
+}
+
+function previewAuthorLine(groupId: string, groups: GroupOption[], personLine?: string): string | undefined {
+  const g = groupId ? groups.find((x) => x.id === groupId) : undefined;
+  return g ? `글: ${groupBylineText(g)}` : personLine;
+}
+
+/** 글쓴이 표기: 개인(글쓴이 이름) / 단체. 수정 권한(작성자)은 바뀌지 않고 보이는 이름만 바뀐다 */
+function BylinePicker({
+  value,
+  onChange,
+  groups,
+  authorName,
+}: {
+  value: string;
+  onChange: (id: string) => void;
+  groups: GroupOption[];
+  authorName?: string;
+}) {
+  const isGroup = value !== "";
+  const current = groups.find((g) => g.id === value);
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-1 text-sm font-medium">글쓴이 표기</legend>
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          aria-pressed={!isGroup}
+          onClick={() => onChange("")}
+          className={`min-h-11 rounded-lg border px-2 text-sm ${!isGroup ? "border-sea bg-sea-soft font-medium text-sea" : "border-line bg-surface"}`}
+        >
+          개인{authorName ? ` (${authorName})` : ""}
+        </button>
+        <button
+          type="button"
+          aria-pressed={isGroup}
+          disabled={groups.length === 0}
+          onClick={() => onChange(current?.id ?? groups[0]?.id ?? "")}
+          className={`min-h-11 rounded-lg border px-2 text-sm disabled:opacity-50 ${isGroup ? "border-sea bg-sea-soft font-medium text-sea" : "border-line bg-surface"}`}
+        >
+          단체
+        </button>
+      </div>
+      {isGroup ? (
+        <select value={value} onChange={(e) => onChange(e.target.value)} className={inputCls} aria-label="표기할 단체">
+          {current ? null : <option value={value}>(고를 수 없는 단체)</option>}
+          {groups.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      <p className="text-xs text-muted">
+        {groups.length === 0
+          ? "고를 수 있는 단체가 없어요. 단체는 운영 담당이 「기여자」에서 만들어요."
+          : isGroup && current
+            ? `공개 화면에 「${groupBylineText(current)}」로 보여요. 고칠 권한은 그대로 글쓴이에게 있어요.`
+            : "단체를 고르면 공개 화면 글쓴이 자리에 단체 이름과 구성원이 보여요."}
+      </p>
+    </fieldset>
   );
 }
 
